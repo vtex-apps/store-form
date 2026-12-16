@@ -70,8 +70,8 @@ Now, you can use all blocks exported by the `store-form` app. See the full list 
   },
   "form": {
     "props": {
-      "entity": "clients",
-      "schema": "person"
+      "entity": "contact",
+      "schema": "contact-form"
     }
   }
 }
@@ -89,8 +89,8 @@ Now, you can use all blocks exported by the `store-form` app. See the full list 
 ```json
   "form": {
     "props": {
-      "entity": "clients",
-      "schema": "person"
+      "entity": "contact",
+      "schema": "contact-form"
     },
     "children": [
       "rich-text#formTitle",
@@ -213,6 +213,16 @@ The JSON schema created in Master Data is responsible for informing the form blo
 When the user clicks the `Submit` button, the form blocks retrieve all input data and send it to the Schema validation. This process, which involves understanding the expected input and sending it to Master Data, is facilitated by the [`React Hook Form JSON schema`](https://github.com/vtex/react-hook-form-jsonschema) library working behind the scenes.
 
 If any unexpected answer is detected, and the form blocks does not match the Schema, Master Data will be unable to create a user form, and an error message will be returned to the user.
+
+### Submission and requirements
+
+Forms are submitted through a service of the Store Form app, which creates the document in Master Data on behalf of the shopper. No configuration is needed in the theme or the admin. The service only **creates** documents, and only when:
+
+- the JSON schema has `"v-security": { "publicJsonSchema": true }`;
+- every submitted field is declared in the schema's `properties`;
+- the entity is not `CL` (clients) or `AD` (addresses), which are never accepted. Forms that write to these entities must use a custom entity instead.
+
+Fields classified as personal data (PII) no longer need `publicWrite` in the schema.
 
 ## Customization
 

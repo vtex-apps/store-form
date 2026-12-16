@@ -1,0 +1,60 @@
+import { ExternalClient, InstanceOptions, IOContext } from '@vtex/api'
+
+import { MASTER_DATA_TIMEOUT_MS } from '../logic/constants'
+
+export interface MasterDataResponse<T = any> {
+  status: number
+  data: T
+}
+
+export class MasterDataClient extends ExternalClient {
+  constructor(context: IOContext, options?: InstanceOptions) {
+    super(`http://api.vtex.com/${context.account}`, context, {
+      ...options,
+      retries: 0,
+      timeout: MASTER_DATA_TIMEOUT_MS,
+    })
+  }
+
+  /* Anonymous read of a public schema; no credential header is sent. */
+  public getPublicSchema = async (
+    entity: string,
+    schema: string
+  ): Promise<MasterDataResponse> => {
+    const response = await this.http.getRaw(
+      `/api/dataentities/${encodeURIComponent(
+        entity
+      )}/schemas/${encodeURIComponent(schema)}/public`,
+      {
+        validateStatus: () => true,
+        metric: 'store-form-md-public-schema',
+      }
+    )
+
+    return { status: response.status, data: response.data }
+  }
+
+  /* Create-only call, authenticated with the app token. */
+  public createDocument = async (
+    entity: string,
+    schema: string,
+    document: Record<string, unknown>
+  ): Promise<MasterDataResponse> => {
+    const response = await this.http.postRaw(
+      `/api/dataentities/${encodeURIComponent(
+        entity
+      )}/documents?_schema=${encodeURIComponent(schema)}`,
+      document,
+      {
+        validateStatus: () => true,
+        metric: 'store-form-md-create',
+        headers: {
+          VtexIdclientAutCookie: this.context.authToken,
+          'Content-Type': 'application/json',
+        },
+      }
+    )
+
+    return { status: response.status, data: response.data }
+  }
+}

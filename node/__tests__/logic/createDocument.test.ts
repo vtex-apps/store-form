@@ -1,0 +1,218 @@
+import { AccountLimiter } from '../../logic/accountLimiter'
+import { createDocument, Deps, MasterDataLike } from '../../logic/createDocument'
+import { SchemaCache } from '../../logic/schemaCache'
+
+const schema = {
+  $schema: 'http://json-schema.org/draft-04/schema#',
+  type: 'object',
+  required: ['name', 'email'],
+  properties: {
+    name: { type: 'string', maxLength: 10 },
+    email: { type: 'string', format: 'email' },
+    reason: { type: 'string', enum: ['a', 'b'] },
+    age: { type: 'integer', minimum: 18 },
+    address: {
+      type: 'object',
+      required: ['street'],
+      properties: { street: { type: 'string' } },
+    },
+  },
+  'v-security': { publicJsonSchema: true },
+}
+
+const valid = { name: 'Ana', email: 'ana@vtex.com' }
+
+const setup = (overrides: Partial<MasterDataLike> = {}, mode?: 'block') => {
+  const masterData = {
+    getPublicSchema: jest.fn().mockResolvedValue({ status: 200, data: schema }),
+    createDocument: jest
+      .fn()
+      .mockResolvedValue({ status: 201, data: { Id: 'abc' } }),
+    ...overrides,
+  }
+
+  const deps: Deps = {
+    account: 'acc',
+    masterData,
+    cache: new SchemaCache(),
+    limiter: new AccountLimiter(60),
+    mode,
+  }
+
+  return { deps, masterData }
+}
+
+const send = (deps: Deps, document: Record<string, unknown>, entity = 'FC') =>
+  createDocument(deps, { entity, schema: 'contact', document })
+
+describe('createDocument', () => {
+  it('creates a valid document', async () => {
+    const { deps, masterData } = setup()
+    const out = await send(deps, valid)
+
+    expect(out).toMatchObject({ status: 201, body: { id: 'abc' }, result: 'created' })
+    expect(masterData.createDocument).toHaveBeenCalledWith('FC', 'contact', valid)
+  })
+
+  it.each(['CL', 'ad', 'Cl'])('refuses entity %s without calling Master Data', async entity => {
+    const { deps, masterData } = setup()
+    const out = await send(deps, valid, entity)
+
+    expect(out).toMatchObject({ status: 403, body: { code: 'ENTITY_NOT_ALLOWED' } })
+    expect(masterData.getPublicSchema).not.toHaveBeenCalled()
+  })
+
+  it.each([403, 404])('refuses a schema when /public returns %s and caches it', async status => {
+    const { deps, masterData } = setup({
+      getPublicSchema: jest.fn().mockResolvedValue({ status, data: {} }),
+    })
+
+    expect(await send(deps, valid)).toMatchObject({ status: 403, body: { code: 'FORM_NOT_ALLOWED' } })
+    await send(deps, valid)
+    expect(masterData.getPublicSchema).toHaveBeenCalledTimes(1)
+    expect(masterData.createDocument).not.toHaveBeenCalled()
+  })
+
+  it.each([500, 429])('returns 502 and does not cache when /public returns %s', async status => {
+    const { deps, masterData } = setup({
+      getPublicSchema: jest.fn().mockResolvedValue({ status, data: {} }),
+    })
+
+    expect(await send(deps, valid)).toMatchObject({ status: 502, body: { code: 'UPSTREAM_ERROR' } })
+    await send(deps, valid)
+    expect(masterData.getPublicSchema).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns 502 when reading the schema times out', async () => {
+    const { deps } = setup({
+      getPublicSchema: jest.fn().mockRejectedValue(new Error('timeout')),
+    })
+
+    expect(await send(deps, valid)).toMatchObject({ status: 502 })
+  })
+
+  it('caches an allowed schema between calls', async () => {
+    const { deps, masterData } = setup()
+
+    await send(deps, valid)
+    await send(deps, valid)
+    expect(masterData.getPublicSchema).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses keys outside properties, id, and nested extras', async () => {
+    const { deps, masterData } = setup()
+
+    for (const doc of [
+      { ...valid, extra: 1 },
+      { ...valid, id: 'x' },
+      { ...valid, address: { street: 's', extra: 1 } },
+    ]) {
+      expect(await send(deps, doc)).toMatchObject({ status: 400, body: { code: 'FIELD_NOT_ALLOWED' } })
+    }
+
+    expect(masterData.createDocument).not.toHaveBeenCalled()
+  })
+
+  it('refuses a malformed body', async () => {
+    const { deps } = setup()
+
+    for (const body of [null, 'x', { entity: 'FC' }, { entity: 'F/C', schema: 's', document: {} }, { entity: 'FC', schema: 's', document: [] }]) {
+      expect(await createDocument(deps, body)).toMatchObject({ status: 400, body: { code: 'FIELD_NOT_ALLOWED' } })
+    }
+  })
+
+  it('blocks invalid documents with Master Data shaped errors in block mode', async () => {
+    const { deps, masterData } = setup({}, 'block')
+    const out = await send(deps, { email: 'nope', reason: 'z', age: 10, address: {} })
+
+    expect(out.status).toBe(400)
+
+    const errors = (out.body as any).errors[0].errors
+    const byType = (t: string) => errors.filter((e: any) => e.ErrorType === t)
+
+    expect(byType('required').map((e: any) => [e.SchemaId, e.Value])).toEqual(
+      expect.arrayContaining([
+        ['#', ['name']],
+        ['#/properties/address', ['street']],
+      ])
+    )
+    expect(byType('format')[0].SchemaId).toBe('#/properties/email')
+    expect(byType('enum')[0].SchemaId).toBe('#/properties/reason')
+    expect(byType('minimum')[0].SchemaId).toBe('#/properties/age')
+    expect(JSON.stringify(out.body)).not.toContain('nope')
+    expect(masterData.createDocument).not.toHaveBeenCalled()
+  })
+
+  it('validates type and maxLength', async () => {
+    const { deps } = setup({}, 'block')
+    const out = await send(deps, { name: 'x'.repeat(11), email: 'a@b.co', age: 'x' })
+    const types = (out.body as any).errors[0].errors.map((e: any) => e.ErrorType)
+
+    expect(types).toEqual(expect.arrayContaining(['maxLength', 'type']))
+  })
+
+  it('writes anyway in observe mode and flags the divergence', async () => {
+    const { deps, masterData } = setup()
+    const out = await send(deps, { email: 'ana@vtex.com' })
+
+    expect(out).toMatchObject({ status: 201, result: 'created', divergent: true })
+    expect(masterData.createDocument).toHaveBeenCalled()
+  })
+
+  it('passes through Master Data 400s without echoing values', async () => {
+    const { deps } = setup({
+      createDocument: jest.fn().mockResolvedValue({
+        status: 400,
+        data: { errors: [{ schema: 'contact', errors: [{ ErrorType: 'format', Path: 'dob', SchemaId: '#/properties/dob', Message: 'bad value 1234', Value: '1234' }] }] },
+      }),
+    })
+    const out = await send(deps, valid)
+
+    expect(out.status).toBe(400)
+    expect(JSON.stringify(out.body)).not.toContain('1234')
+    expect((out.body as any).errors[0].errors[0].SchemaId).toBe('#/properties/dob')
+  })
+
+  it('returns empty errors for a 400 without a list', async () => {
+    const { deps } = setup({
+      createDocument: jest.fn().mockResolvedValue({ status: 400, data: 'Invalid date' }),
+    })
+
+    expect(await send(deps, valid)).toMatchObject({ status: 400, body: { errors: [] } })
+  })
+
+  it.each([
+    [401, 503, 'CREDENTIAL_REJECTED'],
+    [403, 503, 'CREDENTIAL_REJECTED'],
+    [429, 429, 'RATE_LIMITED'],
+    [500, 502, 'UPSTREAM_ERROR'],
+    [404, 502, 'UPSTREAM_ERROR'],
+  ])('maps Master Data %s on create to %s', async (upstream, status, code) => {
+    const { deps } = setup({
+      createDocument: jest.fn().mockResolvedValue({ status: upstream, data: {} }),
+    })
+
+    expect(await send(deps, valid)).toMatchObject({ status, body: { code } })
+  })
+
+  it('returns 502 when create throws', async () => {
+    const { deps } = setup({ createDocument: jest.fn().mockRejectedValue(new Error('x')) })
+
+    expect(await send(deps, valid)).toMatchObject({ status: 502 })
+  })
+
+  it('rate limits per account', async () => {
+    const { deps } = setup()
+
+    deps.limiter = new AccountLimiter(1)
+    await send(deps, valid)
+    expect(await send(deps, valid)).toMatchObject({ status: 429, body: { code: 'RATE_LIMITED' } })
+  })
+
+  it('never calls Master Data with an id key', async () => {
+    const { deps, masterData } = setup()
+
+    await send(deps, { ...valid, id: 'hijack' })
+    expect(masterData.createDocument).not.toHaveBeenCalled()
+  })
+})

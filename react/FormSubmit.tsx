@@ -30,12 +30,28 @@ const messages = defineMessages({
     id: 'store/form.submit.error.serverError',
     defaultMessage: '',
   },
+  rateLimited: {
+    id: 'store/form.submit.error.rateLimited',
+    defaultMessage: '',
+  },
+  unavailable: {
+    id: 'store/form.submit.error.unavailable',
+    defaultMessage: '',
+  },
 })
+
+const serverErrorMessages = {
+  internal: messages.serverError.id,
+  rateLimited: messages.rateLimited.id,
+  unavailable: messages.unavailable.id,
+}
 
 export default function FormSubmit({
   label = messages.submitButton.id,
 }: FormSubmitProps) {
-  const { loading, userInputError, serverError } = useContext(SubmitContext)
+  const { loading, userInputError, serverError, serverErrorReason } = useContext(
+    SubmitContext
+  )
   const handles = useCssHandles(CSS_HANDLES)
 
   return (
@@ -55,7 +71,9 @@ export default function FormSubmit({
       <div className={handles.formErrorServer}>
         {serverError && (
           <Alert type="error">
-            <IOMessage id={messages.serverError.id} />
+            <IOMessage
+              id={serverErrorMessages[serverErrorReason ?? 'internal']}
+            />
           </Alert>
         )}
       </div>

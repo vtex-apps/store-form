@@ -6,13 +6,14 @@ import {
   getDataFromPointer,
   OnSubmitParameters,
 } from 'react-hook-form-jsonschema'
-import { useMutation } from 'react-apollo'
-import { ExtensionPoint } from 'vtex.render-runtime'
-import { GraphQLError } from 'graphql'
+import { ExtensionPoint, useRuntime } from 'vtex.render-runtime'
 
-import createDocumentV2 from '../graphql/createDocument.graphql'
 import { FormProps } from '../typings/FormProps'
-import { parseMasterDataError } from '../logic/masterDataError'
+import {
+  MasterDataErrorGroup,
+  parseMasterDataError,
+} from '../logic/masterDataError'
+import { submitDocument } from '../logic/submitDocument'
 import { useSubmitReducer, SubmitContext } from '../logic/formState'
 import { parseDateTimeFieldsData } from '../logic/parseDateTimeFields'
 
@@ -20,9 +21,15 @@ export const FormHandler: FC<{
   schema: JSONSchemaType
   formProps: FormProps
 }> = props => {
-  const [createDocumentMutation, { error }] = useMutation(createDocumentV2)
+  const { rootPath } = useRuntime()
+  const [validationErrors, setValidationErrors] = useState<
+    MasterDataErrorGroup[]
+  >([])
 
-  const masterDataErrors = useMemo(() => parseMasterDataError(error), [error])
+  const masterDataErrors = useMemo(
+    () => parseMasterDataError(validationErrors),
+    [validationErrors]
+  )
   const [lastErrorFieldValues, setLastErrorFieldValues] = useState<
     Record<string, string>
   >({})
@@ -41,44 +48,40 @@ export const FormHandler: FC<{
         properties: props.schema.properties,
       })
 
-      await createDocumentMutation({
-        variables: {
-          dataEntity: props.formProps.entity,
-          document: { document: parsedData },
-          schema: props.formProps.schema,
-        },
+      const result = await submitDocument({
+        entity: props.formProps.entity,
+        schema: props.formProps.schema,
+        document: parsedData,
+        rootPath,
       })
-        .then(() => {
-          dispatchSubmitAction({ type: 'SET_SUCCESS' })
-        })
-        .catch(e => {
-          setLastErrorFieldValues(parsedData)
 
-          if (e.graphQLErrors) {
-            for (const graphqlError of e.graphQLErrors as GraphQLError[]) {
-              if (
-                graphqlError.extensions?.exception?.name === 'UserInputError'
-              ) {
-                dispatchSubmitAction({ type: 'SET_USER_INPUT_ERROR' })
-              } else {
-                dispatchSubmitAction({
-                  type: 'SET_SERVER_INTERNAL_ERROR',
-                })
-              }
-            }
-          } else {
-            dispatchSubmitAction({ type: 'SET_SERVER_INTERNAL_ERROR' })
-          }
+      if (result.type === 'success') {
+        dispatchSubmitAction({ type: 'SET_SUCCESS' })
 
-          methods.triggerValidation()
+        return
+      }
+
+      setLastErrorFieldValues(parsedData)
+
+      if (result.type === 'validation') {
+        setValidationErrors(result.errors)
+        dispatchSubmitAction({ type: 'SET_USER_INPUT_ERROR' })
+      } else {
+        setValidationErrors([])
+        dispatchSubmitAction({
+          type: 'SET_SERVER_INTERNAL_ERROR',
+          reason: result.reason,
         })
+      }
+
+      methods.triggerValidation()
     },
     [
-      createDocumentMutation,
       dispatchSubmitAction,
       props.formProps.entity,
       props.formProps.schema,
       props.schema.properties,
+      rootPath,
     ]
   )
 
