@@ -11,5 +11,5 @@ export const SCHEMA_CACHE_TTL_MS = 60 * 1000
 export const SCHEMA_CACHE_MAX_ENTRIES = 1000
 export const ACCOUNT_LIMIT_PER_MINUTE = 60
 
-/* Entity and schema names are used in URLs; anything else is refused. */
-export const NAME_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
+/* Entity and schema names are used in URL paths; dots-only names (`.`, `..`) are refused. */
+export const NAME_PATTERN = /^(?!\.+$)[A-Za-z0-9_.-]{1,100}$/

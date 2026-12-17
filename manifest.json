@@ -31,7 +31,7 @@
       }
     },
     {
-      "name": "<MD_WRITE_NO_READ_POLICY>"
+      "name": "POWER_USER_DS"
     }
   ],
   "$schema": "https://raw.githubusercontent.com/vtex/node-vtex-api/master/gen/manifest.schema"

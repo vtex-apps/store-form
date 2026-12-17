@@ -116,7 +116,7 @@ describe('createDocument', () => {
   it('refuses a malformed body', async () => {
     const { deps } = setup()
 
-    for (const body of [null, 'x', { entity: 'FC' }, { entity: 'F/C', schema: 's', document: {} }, { entity: 'FC', schema: 's', document: [] }]) {
+    for (const body of [null, 'x', { entity: 'FC' }, { entity: 'F/C', schema: 's', document: {} }, { entity: '..', schema: 's', document: {} }, { entity: 'FC', schema: '.', document: {} }, { entity: 'FC', schema: 's', document: [] }]) {
       expect(await createDocument(deps, body)).toMatchObject({ status: 400, body: { code: 'FIELD_NOT_ALLOWED' } })
     }
   })

@@ -1,5 +1,6 @@
 import { ExternalClient, InstanceOptions, IOContext } from '@vtex/api'
 
+import { assertCreateOnly } from '../logic/allowedCalls'
 import { MASTER_DATA_TIMEOUT_MS } from '../logic/constants'
 
 export interface MasterDataResponse<T = any> {
@@ -40,10 +41,12 @@ export class MasterDataClient extends ExternalClient {
     schema: string,
     document: Record<string, unknown>
   ): Promise<MasterDataResponse> => {
+    const path = `/api/dataentities/${encodeURIComponent(entity)}/documents`
+
+    assertCreateOnly('POST', path)
+
     const response = await this.http.postRaw(
-      `/api/dataentities/${encodeURIComponent(
-        entity
-      )}/documents?_schema=${encodeURIComponent(schema)}`,
+      `${path}?_schema=${encodeURIComponent(schema)}`,
       document,
       {
         validateStatus: () => true,
