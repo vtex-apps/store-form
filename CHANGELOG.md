@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Node service (`POST /_v/store-form/v1/documents`) that creates documents in Master Data with the app token, so forms keep working with PII fields without `publicWrite`.
+- Schema validation in the service (observe-only in this release) and new `rateLimited` and `unavailable` error messages.
+
 ### Changed
+
+- Forms are submitted through the new service instead of `createDocumentV2` from `vtex.store-graphql`. Entities `CL` and `AD` are no longer accepted.
 
 - Update GitHub actions/cache to v4
 

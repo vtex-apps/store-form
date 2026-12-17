@@ -1,5 +1,3 @@
-import { ApolloError } from 'apollo-client'
-import { GraphQLError } from 'graphql'
 import { ErrorTypes } from 'react-hook-form-jsonschema'
 
 const concatFormPointer = (currPath: string, next: string) => {
@@ -8,7 +6,7 @@ const concatFormPointer = (currPath: string, next: string) => {
 
 export type MasterDataErrorRecord = Record<string, ErrorTypes[]>
 
-interface MasterDataError {
+export interface MasterDataError {
   Message: string
   LineNumber: number
   LinePosition: number
@@ -21,26 +19,9 @@ interface MasterDataError {
   ChildErrors: []
 }
 
-const concatErrors = (
-  errors: MasterDataError[],
-  error: { schema: string; errors: MasterDataError }
-) => {
-  if (error.errors) {
-    return errors.concat(error.errors)
-  }
-  return errors
-}
-
-const filterMasterDataErrors = (
-  acc: MasterDataError[],
-  message: GraphQLError
-) => {
-  if (message?.extensions?.exception?.response?.data?.errors) {
-    return acc.concat(
-      message.extensions.exception.response.data.errors.reduce(concatErrors, [])
-    )
-  }
-  return acc
+export interface MasterDataErrorGroup {
+  schema: string
+  errors: MasterDataError[]
 }
 
 const createOrPushError = (
@@ -94,6 +75,9 @@ const evaluateMasterDataErrors = (
     case 'enum':
       createOrPushError(acc, serverError.SchemaId, ErrorTypes.notInEnum)
       break
+    case 'pattern':
+      createOrPushError(acc, serverError.SchemaId, ErrorTypes.pattern)
+      break
     case 'minLength':
       createOrPushError(acc, serverError.SchemaId, ErrorTypes.minLength)
       break
@@ -105,13 +89,16 @@ const evaluateMasterDataErrors = (
 }
 
 export const parseMasterDataError = (
-  error: ApolloError | undefined
+  groups: MasterDataErrorGroup[] | undefined
 ): MasterDataErrorRecord => {
-  if (!error) {
+  if (!groups) {
     return {}
   }
 
-  return error.graphQLErrors
-    .reduce(filterMasterDataErrors, [])
+  return groups
+    .reduce<MasterDataError[]>(
+      (acc, group) => acc.concat(group.errors ?? []),
+      []
+    )
     .reduce(evaluateMasterDataErrors, {})
 }

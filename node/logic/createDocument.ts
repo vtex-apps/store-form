@@ -1,0 +1,273 @@
+import {
+  ACCOUNT_LIMIT_PER_MINUTE,
+  VALIDATION_MODE,
+  ValidationMode,
+} from './constants'
+import { AccountLimiter } from './accountLimiter'
+import { SchemaCache, SchemaEntry } from './schemaCache'
+import {
+  CreateDocumentRequest,
+  findDisallowedKeys,
+  isBlockedEntity,
+  parseRequest,
+} from './guard'
+import { MasterDataValidationError, validateDocument } from './validator'
+
+export type RefusalCode =
+  | 'FIELD_NOT_ALLOWED'
+  | 'ENTITY_NOT_ALLOWED'
+  | 'FORM_NOT_ALLOWED'
+  | 'RATE_LIMITED'
+  | 'UPSTREAM_ERROR'
+  | 'CREDENTIAL_REJECTED'
+
+export type Result =
+  | 'created'
+  | 'validation_error'
+  | 'validation_divergence'
+  | 'field_not_allowed'
+  | 'entity_not_allowed'
+  | 'form_not_allowed'
+  | 'rate_limited'
+  | 'credential_rejected'
+  | 'upstream_error'
+
+export interface Outcome {
+  status: number
+  body: unknown
+  result: Result
+  /* True when the document was written despite diverging from the schema. */
+  divergent?: boolean
+  /* Safe to log: names and pointers only, never values. */
+  details?: Record<string, unknown>
+}
+
+export interface MasterDataLike {
+  getPublicSchema(
+    entity: string,
+    schema: string
+  ): Promise<{ status: number; data: any }>
+  createDocument(
+    entity: string,
+    schema: string,
+    document: Record<string, unknown>
+  ): Promise<{ status: number; data: any }>
+}
+
+export interface Deps {
+  account: string
+  masterData: MasterDataLike
+  cache: SchemaCache
+  limiter: AccountLimiter
+  mode?: ValidationMode
+}
+
+export const accountLimiter = new AccountLimiter(ACCOUNT_LIMIT_PER_MINUTE)
+export const schemaCache = new SchemaCache()
+
+const refuse = (
+  status: number,
+  code: RefusalCode,
+  result: Result,
+  details?: Record<string, unknown>
+): Outcome => ({ status, body: { code }, result, details })
+
+const isObject = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/* Master Data errors are re-shaped so no submitted value is echoed back. */
+const sanitizeMasterDataErrors = (data: any) => {
+  if (!isObject(data) || !Array.isArray(data.errors)) {
+    return { errors: [] }
+  }
+
+  const errors = data.errors
+    .filter(isObject)
+    .map((group: Record<string, any>) => ({
+      schema: typeof group.schema === 'string' ? group.schema : '',
+      errors: Array.isArray(group.errors)
+        ? group.errors.filter(isObject).map((e: Record<string, any>) => ({
+            Message: String(e.ErrorType ?? ''),
+            Path: String(e.Path ?? ''),
+            Value:
+              e.ErrorType === 'required' && Array.isArray(e.Value)
+                ? e.Value
+                : null,
+            SchemaId: String(e.SchemaId ?? ''),
+            ErrorType: String(e.ErrorType ?? ''),
+          }))
+        : [],
+    }))
+
+  return { errors }
+}
+
+const loadSchema = async (
+  deps: Deps,
+  request: CreateDocumentRequest
+): Promise<SchemaEntry | Outcome> => {
+  const key = `${deps.account}:${request.entity}:${request.schema}`
+  const cached = deps.cache.get(key)
+
+  if (cached) {
+    return cached
+  }
+
+  let response
+
+  try {
+    response = await deps.masterData.getPublicSchema(
+      request.entity,
+      request.schema
+    )
+  } catch (e) {
+    return refuse(502, 'UPSTREAM_ERROR', 'upstream_error', {
+      step: 'schema',
+    })
+  }
+
+  if (response.status === 403 || response.status === 404) {
+    deps.cache.setRefused(key)
+
+    return { allowed: false }
+  }
+
+  if (response.status !== 200 || !isObject(response.data)) {
+    return refuse(502, 'UPSTREAM_ERROR', 'upstream_error', {
+      step: 'schema',
+      upstreamStatus: response.status,
+    })
+  }
+
+  deps.cache.setAllowed(key, response.data)
+
+  return deps.cache.get(key) as SchemaEntry
+}
+
+const isOutcome = (value: SchemaEntry | Outcome): value is Outcome =>
+  'result' in value
+
+export const createDocument = async (
+  deps: Deps,
+  body: unknown
+): Promise<Outcome> => {
+  if (!deps.limiter.allow(deps.account)) {
+    return refuse(429, 'RATE_LIMITED', 'rate_limited', { scope: 'account' })
+  }
+
+  const request = parseRequest(body)
+
+  if (!request) {
+    return refuse(400, 'FIELD_NOT_ALLOWED', 'field_not_allowed', {
+      reason: 'malformed_body',
+    })
+  }
+
+  const identity = { entity: request.entity, schema: request.schema }
+
+  if (isBlockedEntity(request.entity)) {
+    return refuse(403, 'ENTITY_NOT_ALLOWED', 'entity_not_allowed', identity)
+  }
+
+  const loaded = await loadSchema(deps, request)
+
+  if (isOutcome(loaded)) {
+    return { ...loaded, details: { ...identity, ...loaded.details } }
+  }
+
+  if (!loaded.allowed) {
+    return refuse(403, 'FORM_NOT_ALLOWED', 'form_not_allowed', identity)
+  }
+
+  const disallowed = findDisallowedKeys(request.document, loaded.schema)
+
+  if (disallowed.length > 0) {
+    return refuse(400, 'FIELD_NOT_ALLOWED', 'field_not_allowed', {
+      ...identity,
+      fields: disallowed,
+    })
+  }
+
+  let divergences: MasterDataValidationError[] = []
+
+  if (loaded.validator) {
+    divergences = validateDocument(loaded.validator, request.document)
+  }
+
+  if (divergences.length > 0 && (deps.mode ?? VALIDATION_MODE) === 'block') {
+    return {
+      status: 400,
+      body: { errors: [{ schema: request.schema, errors: divergences }] },
+      result: 'validation_error',
+      details: { ...identity, errors: summarize(divergences) },
+    }
+  }
+
+  let response
+
+  try {
+    response = await deps.masterData.createDocument(
+      request.entity,
+      request.schema,
+      request.document
+    )
+  } catch (e) {
+    return refuse(502, 'UPSTREAM_ERROR', 'upstream_error', {
+      ...identity,
+      step: 'create',
+    })
+  }
+
+  const { status, data } = response
+
+  if (status >= 200 && status < 300) {
+    const id = isObject(data) ? data.Id ?? data.DocumentId ?? data.id : null
+
+    return {
+      status: 201,
+      body: { id },
+      result: 'created',
+      divergent: divergences.length > 0,
+      details: {
+        ...identity,
+        ...(divergences.length > 0 && { errors: summarize(divergences) }),
+      },
+    }
+  }
+
+  if (status === 400) {
+    return {
+      status: 400,
+      body: sanitizeMasterDataErrors(data),
+      result: 'validation_error',
+      details: identity,
+    }
+  }
+
+  if (status === 401 || status === 403) {
+    return refuse(503, 'CREDENTIAL_REJECTED', 'credential_rejected', {
+      ...identity,
+      upstreamStatus: status,
+    })
+  }
+
+  if (status === 429) {
+    return refuse(429, 'RATE_LIMITED', 'rate_limited', {
+      ...identity,
+      scope: 'upstream',
+    })
+  }
+
+  return refuse(502, 'UPSTREAM_ERROR', 'upstream_error', {
+    ...identity,
+    step: 'create',
+    upstreamStatus: status,
+  })
+}
+
+const summarize = (errors: MasterDataValidationError[]) =>
+  errors.map(e => ({
+    type: e.ErrorType,
+    schemaId: e.SchemaId,
+    ...(e.ErrorType === 'required' && { fields: e.Value }),
+  }))

@@ -1,0 +1,104 @@
+import { json } from 'co-body'
+import {
+  ClientsConfig,
+  method,
+  ParamsContext,
+  RecorderState,
+  Service,
+  ServiceContext,
+} from '@vtex/api'
+
+import { Clients } from './clients'
+import { BODY_LIMIT } from './logic/constants'
+import {
+  accountLimiter,
+  createDocument,
+  Outcome,
+  schemaCache,
+} from './logic/createDocument'
+
+type Context = ServiceContext<Clients, RecorderState, ParamsContext>
+
+const clients: ClientsConfig<Clients> = {
+  implementation: Clients,
+  options: {},
+}
+
+const WARN_RESULTS = [
+  'field_not_allowed',
+  'entity_not_allowed',
+  'form_not_allowed',
+  'validation_divergence',
+]
+const ERROR_RESULTS = ['credential_rejected', 'upstream_error']
+
+const report = (ctx: Context, outcome: Outcome) => {
+  const { account } = ctx.vtex
+  const results = [outcome.result as string]
+
+  if (outcome.divergent) {
+    results.push('validation_divergence')
+  }
+
+  results.forEach(result => {
+    /* The runtime exposes the metrics accumulator as a global. */
+    ;(global as any).metrics?.batch(`store-form-${result}`, undefined, {
+      account,
+      entity: String((outcome.details as any)?.entity ?? ''),
+    })
+  })
+
+  const payload = {
+    message: 'store-form create document',
+    result: results.join(','),
+    status: outcome.status,
+    account,
+    ...outcome.details,
+  }
+
+  if (results.some(r => ERROR_RESULTS.includes(r))) {
+    ctx.vtex.logger.error(payload)
+  } else if (results.some(r => WARN_RESULTS.includes(r))) {
+    ctx.vtex.logger.warn(payload)
+  } else {
+    ctx.vtex.logger.info(payload)
+  }
+}
+
+const documents = async (ctx: Context) => {
+  let body: unknown
+
+  try {
+    body = await json(ctx.req, { limit: BODY_LIMIT })
+  } catch (e) {
+    const status = (e as { status?: number }).status === 413 ? 413 : 400
+
+    ctx.status = status
+    ctx.body = status === 413 ? { message: 'Payload too large' } : { code: 'FIELD_NOT_ALLOWED' }
+
+    return
+  }
+
+  const outcome = await createDocument(
+    {
+      account: ctx.vtex.account,
+      masterData: ctx.clients.masterData,
+      cache: schemaCache,
+      limiter: accountLimiter,
+    },
+    body
+  )
+
+  report(ctx, outcome)
+
+  ctx.status = outcome.status
+  ctx.body = outcome.body
+  ctx.set('Cache-Control', 'no-store')
+}
+
+export default new Service<Clients, RecorderState, ParamsContext>({
+  clients,
+  routes: {
+    documents: method({ POST: documents }),
+  },
+})
