@@ -63,15 +63,58 @@ describe('SchemaCache', () => {
       ),
     }
     const weight = JSON.stringify(big).length
-    const fits = Math.floor(3_000_000 / weight)
+    const fits = Math.floor(2_000_000 / weight)
 
     for (let i = 0; i < fits + 3; i++) {
       cache.setAllowed(`k${i}`, big)
     }
 
-    expect(cache.weight).toBeLessThanOrEqual(3_000_000)
+    expect(cache.weight).toBeLessThanOrEqual(2_000_000)
     expect(cache.get('k0')).toBeUndefined()
     expect(cache.get(`k${fits + 2}`)).toBeDefined()
+  })
+
+  it('does not compile or cache a schema that is too big', () => {
+    const cache = new SchemaCache()
+    const huge = {
+      type: 'object',
+      properties: Object.fromEntries(
+        Array.from({ length: 12000 }, (_, i) => [`field${i}`, { type: 'string', maxLength: 100 }])
+      ),
+    }
+    const entry = cache.setAllowed('huge', huge)
+
+    expect(entry).toMatchObject({ allowed: true, validator: null })
+    expect(cache.get('huge')).toBeUndefined()
+    expect(cache.weight).toBe(0)
+  })
+
+  it('keeps refusals from evicting compiled schemas', () => {
+    const cache = new SchemaCache()
+
+    cache.setAllowed('ok', { type: 'object', properties: {} })
+
+    for (let i = 0; i < 1500; i++) {
+      cache.setRefused(`probe${i}`)
+    }
+
+    expect(cache.get('ok')).toBeDefined()
+    expect(cache.get('probe0')).toBeUndefined()
+    expect(cache.get('probe1499')).toEqual({ allowed: false })
+  })
+
+  it('drops expired entries when making room', () => {
+    let now = 0
+    const cache = new SchemaCache(() => now)
+
+    cache.setAllowed('old', { type: 'object', properties: {} })
+    const before = cache.weight
+
+    now = 61 * 1000
+    cache.setAllowed('new', { type: 'object', properties: {} })
+
+    expect(cache.weight).toBe(before)
+    expect(cache.get('old')).toBeUndefined()
   })
 
   it('expires entries after the TTL', () => {

@@ -1,5 +1,6 @@
 import {
   ACCOUNT_LIMIT_PER_MINUTE,
+  VALIDATED_STRING_MAX_LENGTH,
   VALIDATION_MODE,
   ValidationMode,
 } from './constants'
@@ -26,6 +27,7 @@ export type Result =
   | 'validation_error'
   | 'validation_divergence'
   | 'field_not_allowed'
+  | 'body_rejected'
   | 'entity_not_allowed'
   | 'form_not_allowed'
   | 'rate_limited'
@@ -101,6 +103,19 @@ const sanitizeMasterDataErrors = (data: any) => {
     }))
 
   return { errors }
+}
+
+/* Depth is already capped by the key guard, which runs first. */
+const hasLongString = (value: unknown): boolean => {
+  if (typeof value === 'string') {
+    return value.length > VALIDATED_STRING_MAX_LENGTH
+  }
+
+  if (Array.isArray(value)) {
+    return value.some(hasLongString)
+  }
+
+  return isObject(value) && Object.values(value).some(hasLongString)
 }
 
 const MAX_LOGGED_FIELDS = 20
@@ -180,9 +195,7 @@ const fetchSchema = async (
     })
   }
 
-  deps.cache.setAllowed(key, response.data)
-
-  return deps.cache.get(key) as SchemaEntry
+  return deps.cache.setAllowed(key, response.data)
 }
 
 const isOutcome = (value: SchemaEntry | Outcome): value is Outcome =>
@@ -228,7 +241,9 @@ export const createDocument = async (
   let divergences: MasterDataValidationError[] = []
   let validatorUnavailable = !loaded.validator
 
-  if (loaded.validator) {
+  if (loaded.validator && hasLongString(request.document)) {
+    validatorUnavailable = true
+  } else if (loaded.validator) {
     try {
       divergences = validateDocument(loaded.validator, request.document)
     } catch (e) {

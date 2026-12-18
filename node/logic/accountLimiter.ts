@@ -2,6 +2,8 @@
 export class AccountLimiter {
   private windows = new Map<string, { start: number; count: number }>()
 
+  private lastPrune = 0
+
   constructor(
     private limit: number,
     private now: () => number = Date.now
@@ -28,9 +30,11 @@ export class AccountLimiter {
   }
 
   private prune(now: number) {
-    if (this.windows.size < 1000) {
+    if (this.windows.size < 1000 || now - this.lastPrune < 60 * 1000) {
       return
     }
+
+    this.lastPrune = now
 
     this.windows.forEach((value, key) => {
       if (now - value.start >= 60 * 1000) {

@@ -270,6 +270,14 @@ describe('createDocument', () => {
     expect(masterData.createDocument).not.toHaveBeenCalled()
   })
 
+  it('skips schema validation for very long strings', async () => {
+    const { deps, masterData } = setup()
+    const out = await send(deps, { ...valid, name: 'x'.repeat(5000) })
+
+    expect(out).toMatchObject({ status: 201, validatorUnavailable: true })
+    expect(masterData.createDocument).toHaveBeenCalledTimes(1)
+  })
+
   it('shares one schema load between concurrent misses', async () => {
     const { deps, masterData } = setup()
 

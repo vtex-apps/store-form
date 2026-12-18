@@ -27,6 +27,7 @@ const clients: ClientsConfig<Clients> = {
 
 const WARN_RESULTS = [
   'field_not_allowed',
+  'body_rejected',
   'entity_not_allowed',
   'form_not_allowed',
   'validation_divergence',
@@ -95,7 +96,7 @@ const documents = async (ctx: Context) => {
     report(ctx, {
       status,
       body: null,
-      result: 'field_not_allowed',
+      result: 'body_rejected',
       details: { reason: status === 413 ? 'payload_too_large' : 'malformed_json' },
     })
     ctx.status = status
