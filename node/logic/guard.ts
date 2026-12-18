@@ -42,6 +42,21 @@ export const findDisallowedKeys = (
 ): string[] => {
   const disallowed: string[] = []
 
+  /* Arrays are checked item by item against `items`. */
+  const walkValue = (
+    value: unknown,
+    node: Record<string, any> | undefined,
+    pointer: string
+  ) => {
+    if (isPlainObject(value)) {
+      walk(value, node, pointer, false)
+    } else if (Array.isArray(value)) {
+      const items = isPlainObject(node?.items) ? node?.items : undefined
+
+      value.forEach((item, index) => walkValue(item, items, `${pointer}/${index}`))
+    }
+  }
+
   const walk = (
     data: Record<string, unknown>,
     node: Record<string, any> | undefined,
@@ -66,11 +81,7 @@ export const findDisallowedKeys = (
         continue
       }
 
-      const value = data[key]
-
-      if (isPlainObject(value)) {
-        walk(value, properties[key], pointer, false)
-      }
+      walkValue(data[key], properties[key], pointer)
     }
   }
 

@@ -51,15 +51,26 @@ const normalize = (schema: Record<string, any>) => {
   return rest
 }
 
+/*
+ * Ajv caches every compiled schema by object identity and never evicts it, so
+ * the schema is removed right after compiling; the validator keeps working.
+ */
 export const compileValidator = (
   schema: Record<string, any>
 ): ValidateFunction | null => {
+  const normalized = normalize(schema)
+
   try {
-    return ajv.compile(normalize(schema))
+    return ajv.compile(normalized)
   } catch (e) {
     return null
+  } finally {
+    ajv.removeSchema(normalized)
   }
 }
+
+/* Test hook: number of schemas Ajv still retains. */
+export const retainedSchemaCount = (): number => (ajv as any)._cache.size
 
 const parent = (schemaPath: string) =>
   schemaPath.substring(0, schemaPath.lastIndexOf('/'))
@@ -119,8 +130,8 @@ export const validateDocument = (
   validator: ValidateFunction,
   document: Record<string, unknown>
 ): MasterDataValidationError[] => {
-  /* Ajv may coerce nothing here (no `coerceTypes`), but clone to keep the input intact. */
-  const valid = validator(JSON.parse(JSON.stringify(document)))
+  /* No `coerceTypes`/`useDefaults`/`removeAdditional`, so Ajv does not mutate the input. */
+  const valid = validator(document)
 
   return valid ? [] : toMasterDataErrors(validator.errors ?? [])
 }

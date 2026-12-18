@@ -12,6 +12,7 @@ import { Clients } from './clients'
 import { BODY_LIMIT } from './logic/constants'
 import {
   accountLimiter,
+  checkAccountLimit,
   createDocument,
   Outcome,
   schemaCache,
@@ -29,6 +30,7 @@ const WARN_RESULTS = [
   'entity_not_allowed',
   'form_not_allowed',
   'validation_divergence',
+  'validator_unavailable',
 ]
 const ERROR_RESULTS = ['credential_rejected', 'upstream_error']
 
@@ -40,12 +42,17 @@ const report = (ctx: Context, outcome: Outcome) => {
     results.push('validation_divergence')
   }
 
+  if (outcome.validatorUnavailable) {
+    results.push('validator_unavailable')
+  }
+
+  /*
+   * One counter per result, no labels: the accumulator keeps a single value per
+   * label (last write wins) and `entity` comes from anonymous input. Account and
+   * entity stay in the log. A zero duration is what makes the counter increment.
+   */
   results.forEach(result => {
-    /* The runtime exposes the metrics accumulator as a global. */
-    ;(global as any).metrics?.batch(`store-form-${result}`, undefined, {
-      account,
-      entity: String((outcome.details as any)?.entity ?? ''),
-    })
+    ;(global as any).metrics?.batch(`store-form-${result}`, [0, 0])
   })
 
   const payload = {
@@ -68,6 +75,17 @@ const report = (ctx: Context, outcome: Outcome) => {
 const documents = async (ctx: Context) => {
   let body: unknown
 
+  const limited = checkAccountLimit(accountLimiter, ctx.vtex.account)
+
+  if (limited) {
+    report(ctx, limited)
+    ctx.status = limited.status
+    ctx.body = limited.body
+    ctx.set('Cache-Control', 'no-store')
+
+    return
+  }
+
   try {
     body = await json(ctx.req, { limit: BODY_LIMIT })
   } catch (e) {
@@ -84,7 +102,6 @@ const documents = async (ctx: Context) => {
       account: ctx.vtex.account,
       masterData: ctx.clients.masterData,
       cache: schemaCache,
-      limiter: accountLimiter,
     },
     body
   )

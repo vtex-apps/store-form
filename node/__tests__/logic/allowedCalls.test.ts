@@ -3,22 +3,22 @@ import { assertCreateOnly } from '../../logic/allowedCalls'
 
 describe('assertCreateOnly', () => {
   it('allows only POST to a document collection', () => {
-    expect(() => assertCreateOnly('POST', '/api/dataentities/FC/documents')).not.toThrow()
-    expect(() => assertCreateOnly('post', '/api/dataentities/my-entity/documents')).not.toThrow()
+    expect(() => assertCreateOnly('POST', '/dataentities/FC/documents')).not.toThrow()
+    expect(() => assertCreateOnly('post', '/dataentities/my-entity/documents')).not.toThrow()
   })
 
   it.each([
-    ['GET', '/api/dataentities/FC/documents'],
-    ['PUT', '/api/dataentities/FC/documents'],
-    ['PATCH', '/api/dataentities/FC/documents'],
-    ['DELETE', '/api/dataentities/FC/documents'],
-    ['POST', '/api/dataentities/FC/documents/123'],
-    ['POST', '/api/dataentities/FC/search'],
-    ['POST', '/api/dataentities/FC/documents/search'],
-    ['POST', '/api/dataentities/../documents'],
-    ['POST', '/api/dataentities/FC/../documents'],
-    ['POST', '/api/dataentities/FC/schemas/x/documents'],
-    ['POST', '/api/other/FC/documents'],
+    ['GET', '/dataentities/FC/documents'],
+    ['PUT', '/dataentities/FC/documents'],
+    ['PATCH', '/dataentities/FC/documents'],
+    ['DELETE', '/dataentities/FC/documents'],
+    ['POST', '/dataentities/FC/documents/123'],
+    ['POST', '/dataentities/FC/search'],
+    ['POST', '/dataentities/FC/documents/search'],
+    ['POST', '/dataentities/../documents'],
+    ['POST', '/dataentities/FC/../documents'],
+    ['POST', '/dataentities/FC/schemas/x/documents'],
+    ['POST', '/other/FC/documents'],
   ])('refuses %s %s', (method, path) => {
     expect(() => assertCreateOnly(method, path)).toThrow()
   })
@@ -56,6 +56,6 @@ describe('MasterDataClient', () => {
 
     expect(JSON.stringify(getRaw.mock.calls)).not.toContain('secret')
     expect(postRaw.mock.calls[0][2].headers.VtexIdclientAutCookie).toBe('secret')
-    expect(postRaw.mock.calls[0][0]).toBe('/api/dataentities/FC/documents?_schema=s')
+    expect(postRaw.mock.calls[0][0]).toBe('/dataentities/FC/documents?_schema=s')
   })
 })

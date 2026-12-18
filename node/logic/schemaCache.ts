@@ -23,6 +23,9 @@ interface Stored {
 export class SchemaCache {
   private store = new Map<string, Stored>()
 
+  /* Loads in progress, so concurrent misses share one upstream call and one compile. */
+  public inflight = new Map<string, Promise<any>>()
+
   constructor(private now: () => number = Date.now) {}
 
   public get(key: string): SchemaEntry | undefined {
@@ -54,7 +57,10 @@ export class SchemaCache {
   }
 
   private set(key: string, entry: SchemaEntry) {
-    if (this.store.size >= SCHEMA_CACHE_MAX_ENTRIES) {
+    /* Re-insert at the tail and evict only when a new key needs room. */
+    const exists = this.store.delete(key)
+
+    if (!exists && this.store.size >= SCHEMA_CACHE_MAX_ENTRIES) {
       const oldest = this.store.keys().next().value
 
       if (oldest !== undefined) {

@@ -17,13 +17,13 @@ export class MasterDataClient extends ExternalClient {
     })
   }
 
-  /* Anonymous read of a public schema; no credential header is sent. */
+  /* Anonymous read of a public schema; the app token is not sent as a credential. */
   public getPublicSchema = async (
     entity: string,
     schema: string
   ): Promise<MasterDataResponse> => {
     const response = await this.http.getRaw(
-      `/api/dataentities/${encodeURIComponent(
+      `/dataentities/${encodeURIComponent(
         entity
       )}/schemas/${encodeURIComponent(schema)}/public`,
       {
@@ -41,7 +41,7 @@ export class MasterDataClient extends ExternalClient {
     schema: string,
     document: Record<string, unknown>
   ): Promise<MasterDataResponse> => {
-    const path = `/api/dataentities/${encodeURIComponent(entity)}/documents`
+    const path = `/dataentities/${encodeURIComponent(entity)}/documents`
 
     assertCreateOnly('POST', path)
 

@@ -6,4 +6,5 @@ package.json
 README.md
 react/**/__tests__/**
 react/**/__mocks__/**
-react/testUtils/**
+react/testUtils/**node/node_modules/
+node/__tests__/**

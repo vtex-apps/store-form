@@ -1,5 +1,10 @@
 import { AccountLimiter } from '../../logic/accountLimiter'
-import { createDocument, Deps, MasterDataLike } from '../../logic/createDocument'
+import {
+  checkAccountLimit,
+  createDocument,
+  Deps,
+  MasterDataLike,
+} from '../../logic/createDocument'
 import { SchemaCache } from '../../logic/schemaCache'
 
 const schema = {
@@ -35,7 +40,6 @@ const setup = (overrides: Partial<MasterDataLike> = {}, mode?: 'block') => {
     account: 'acc',
     masterData,
     cache: new SchemaCache(),
-    limiter: new AccountLimiter(60),
     mode,
   }
 
@@ -201,12 +205,75 @@ describe('createDocument', () => {
     expect(await send(deps, valid)).toMatchObject({ status: 502 })
   })
 
-  it('rate limits per account', async () => {
-    const { deps } = setup()
+  it('rate limits per account', () => {
+    const limiter = new AccountLimiter(1)
 
-    deps.limiter = new AccountLimiter(1)
-    await send(deps, valid)
-    expect(await send(deps, valid)).toMatchObject({ status: 429, body: { code: 'RATE_LIMITED' } })
+    expect(checkAccountLimit(limiter, 'acc')).toBeNull()
+    expect(checkAccountLimit(limiter, 'acc')).toMatchObject({
+      status: 429,
+      body: { code: 'RATE_LIMITED' },
+    })
+    expect(checkAccountLimit(limiter, 'other')).toBeNull()
+  })
+
+  it('refuses undeclared keys inside array items', async () => {
+    const withArray = {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        tags: {
+          type: 'array',
+          items: { type: 'object', properties: { label: { type: 'string' } } },
+        },
+      },
+    }
+    const { deps, masterData } = setup({
+      getPublicSchema: jest.fn().mockResolvedValue({ status: 200, data: withArray }),
+    })
+
+    expect(
+      await send(deps, { name: 'a', tags: [{ label: 'x' }, { label: 'y', id: 'z' }] })
+    ).toMatchObject({ status: 400, body: { code: 'FIELD_NOT_ALLOWED' } })
+    expect(masterData.createDocument).not.toHaveBeenCalled()
+
+    expect(await send(deps, { name: 'a', tags: [{ label: 'x' }, 'text'] })).toMatchObject({
+      status: 201,
+    })
+  })
+
+  it('shares one schema load between concurrent misses', async () => {
+    const { deps, masterData } = setup()
+
+    await Promise.all([send(deps, valid), send(deps, valid), send(deps, valid)])
+    expect(masterData.getPublicSchema).toHaveBeenCalledTimes(1)
+    expect(deps.cache.inflight.size).toBe(0)
+  })
+
+  it('caps the key names written to the log', async () => {
+    const { deps } = setup()
+    const extras = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [`${'k'.repeat(300)}${i}`, 1])
+    )
+    const out = await send(deps, { ...valid, ...extras })
+    const details = out.details as { fields: string[]; fieldCount: number }
+
+    expect(details.fieldCount).toBe(50)
+    expect(details.fields).toHaveLength(20)
+    expect(details.fields.every(f => f.length <= 100)).toBe(true)
+  })
+
+  it('flags a write that had no validator', async () => {
+    const { deps } = setup({
+      getPublicSchema: jest.fn().mockResolvedValue({
+        status: 200,
+        data: { type: 'object', properties: { name: { type: 'string', pattern: '(' } } },
+      }),
+    })
+
+    expect(await send(deps, { name: 'a' })).toMatchObject({
+      status: 201,
+      validatorUnavailable: true,
+    })
   })
 
   it('never calls Master Data with an id key', async () => {

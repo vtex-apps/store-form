@@ -38,6 +38,8 @@ export interface Outcome {
   result: Result
   /* True when the document was written despite diverging from the schema. */
   divergent?: boolean
+  /* True when the document was written with no schema validation at all. */
+  validatorUnavailable?: boolean
   /* Safe to log: names and pointers only, never values. */
   details?: Record<string, unknown>
 }
@@ -58,7 +60,6 @@ export interface Deps {
   account: string
   masterData: MasterDataLike
   cache: SchemaCache
-  limiter: AccountLimiter
   mode?: ValidationMode
 }
 
@@ -102,7 +103,27 @@ const sanitizeMasterDataErrors = (data: any) => {
   return { errors }
 }
 
-const loadSchema = async (
+const MAX_LOGGED_FIELDS = 20
+const MAX_LOGGED_FIELD_LENGTH = 100
+
+/* Key names come from the caller: cap how many are logged and how long each is. */
+const loggableFields = (pointers: string[]) => ({
+  fields: pointers
+    .slice(0, MAX_LOGGED_FIELDS)
+    .map(pointer => pointer.slice(0, MAX_LOGGED_FIELD_LENGTH)),
+  fieldCount: pointers.length,
+})
+
+/* Checked before the body is read, so refused callers cost no parsing. */
+export const checkAccountLimit = (
+  limiter: AccountLimiter,
+  account: string
+): Outcome | null =>
+  limiter.allow(account)
+    ? null
+    : refuse(429, 'RATE_LIMITED', 'rate_limited', { scope: 'account' })
+
+const loadSchema = (
   deps: Deps,
   request: CreateDocumentRequest
 ): Promise<SchemaEntry | Outcome> => {
@@ -110,9 +131,29 @@ const loadSchema = async (
   const cached = deps.cache.get(key)
 
   if (cached) {
-    return cached
+    return Promise.resolve(cached)
   }
 
+  const pending = deps.cache.inflight.get(key)
+
+  if (pending) {
+    return pending
+  }
+
+  const load = fetchSchema(deps, request, key).finally(() =>
+    deps.cache.inflight.delete(key)
+  )
+
+  deps.cache.inflight.set(key, load)
+
+  return load
+}
+
+const fetchSchema = async (
+  deps: Deps,
+  request: CreateDocumentRequest,
+  key: string
+): Promise<SchemaEntry | Outcome> => {
   let response
 
   try {
@@ -151,10 +192,6 @@ export const createDocument = async (
   deps: Deps,
   body: unknown
 ): Promise<Outcome> => {
-  if (!deps.limiter.allow(deps.account)) {
-    return refuse(429, 'RATE_LIMITED', 'rate_limited', { scope: 'account' })
-  }
-
   const request = parseRequest(body)
 
   if (!request) {
@@ -184,14 +221,19 @@ export const createDocument = async (
   if (disallowed.length > 0) {
     return refuse(400, 'FIELD_NOT_ALLOWED', 'field_not_allowed', {
       ...identity,
-      fields: disallowed,
+      ...loggableFields(disallowed),
     })
   }
 
   let divergences: MasterDataValidationError[] = []
+  let validatorUnavailable = !loaded.validator
 
   if (loaded.validator) {
-    divergences = validateDocument(loaded.validator, request.document)
+    try {
+      divergences = validateDocument(loaded.validator, request.document)
+    } catch (e) {
+      validatorUnavailable = true
+    }
   }
 
   if (divergences.length > 0 && (deps.mode ?? VALIDATION_MODE) === 'block') {
@@ -228,6 +270,7 @@ export const createDocument = async (
       body: { id },
       result: 'created',
       divergent: divergences.length > 0,
+      validatorUnavailable,
       details: {
         ...identity,
         ...(divergences.length > 0 && { errors: summarize(divergences) }),
