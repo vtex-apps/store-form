@@ -54,6 +54,26 @@ describe('SchemaCache', () => {
     expect(cache.get('b')).toBeDefined()
   })
 
+  it('evicts by schema weight, not only by count', () => {
+    const cache = new SchemaCache()
+    const big = {
+      type: 'object',
+      properties: Object.fromEntries(
+        Array.from({ length: 4000 }, (_, i) => [`field${i}`, { type: 'string', maxLength: 100 }])
+      ),
+    }
+    const weight = JSON.stringify(big).length
+    const fits = Math.floor(3_000_000 / weight)
+
+    for (let i = 0; i < fits + 3; i++) {
+      cache.setAllowed(`k${i}`, big)
+    }
+
+    expect(cache.weight).toBeLessThanOrEqual(3_000_000)
+    expect(cache.get('k0')).toBeUndefined()
+    expect(cache.get(`k${fits + 2}`)).toBeDefined()
+  })
+
   it('expires entries after the TTL', () => {
     let now = 0
     const cache = new SchemaCache(() => now)

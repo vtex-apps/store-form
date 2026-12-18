@@ -2,6 +2,7 @@ import { ValidateFunction } from 'ajv'
 
 import {
   SCHEMA_CACHE_MAX_ENTRIES,
+  SCHEMA_CACHE_MAX_WEIGHT,
   SCHEMA_CACHE_TTL_MS,
 } from './constants'
 import { compileValidator } from './validator'
@@ -17,11 +18,14 @@ export type SchemaEntry =
 interface Stored {
   entry: SchemaEntry
   expiresAt: number
+  weight: number
 }
 
 /* Small TTL cache, per replica. Keys come from the browser, so it is bounded. */
 export class SchemaCache {
   private store = new Map<string, Stored>()
+
+  private totalWeight = 0
 
   /* Loads in progress, so concurrent misses share one upstream call and one compile. */
   public inflight = new Map<string, Promise<any>>()
@@ -36,7 +40,7 @@ export class SchemaCache {
     }
 
     if (stored.expiresAt <= this.now()) {
-      this.store.delete(key)
+      this.remove(key)
 
       return undefined
     }
@@ -45,32 +49,48 @@ export class SchemaCache {
   }
 
   public setAllowed(key: string, schema: Record<string, any>) {
-    this.set(key, {
-      allowed: true,
-      schema,
-      validator: compileValidator(schema),
-    })
+    this.set(
+      key,
+      { allowed: true, schema, validator: compileValidator(schema) },
+      JSON.stringify(schema).length
+    )
   }
 
   public setRefused(key: string) {
-    this.set(key, { allowed: false })
+    this.set(key, { allowed: false }, 1)
   }
 
-  private set(key: string, entry: SchemaEntry) {
-    /* Re-insert at the tail and evict only when a new key needs room. */
-    const exists = this.store.delete(key)
+  private remove(key: string) {
+    const stored = this.store.get(key)
 
-    if (!exists && this.store.size >= SCHEMA_CACHE_MAX_ENTRIES) {
-      const oldest = this.store.keys().next().value
+    if (stored) {
+      this.totalWeight -= stored.weight
+      this.store.delete(key)
+    }
+  }
 
-      if (oldest !== undefined) {
-        this.store.delete(oldest)
-      }
+  private set(key: string, entry: SchemaEntry, weight: number) {
+    /* Re-insert at the tail; evict oldest entries until count and weight fit. */
+    this.remove(key)
+
+    while (
+      this.store.size > 0 &&
+      (this.store.size >= SCHEMA_CACHE_MAX_ENTRIES ||
+        this.totalWeight + weight > SCHEMA_CACHE_MAX_WEIGHT)
+    ) {
+      this.remove(this.store.keys().next().value as string)
     }
 
+    this.totalWeight += weight
     this.store.set(key, {
       entry,
       expiresAt: this.now() + SCHEMA_CACHE_TTL_MS,
+      weight,
     })
+  }
+
+  /* Test hook. */
+  public get weight() {
+    return this.totalWeight
   }
 }

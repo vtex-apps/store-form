@@ -31,6 +31,7 @@ const WARN_RESULTS = [
   'form_not_allowed',
   'validation_divergence',
   'validator_unavailable',
+  'rate_limited',
 ]
 const ERROR_RESULTS = ['credential_rejected', 'upstream_error']
 
@@ -91,6 +92,12 @@ const documents = async (ctx: Context) => {
   } catch (e) {
     const status = (e as { status?: number }).status === 413 ? 413 : 400
 
+    report(ctx, {
+      status,
+      body: null,
+      result: 'field_not_allowed',
+      details: { reason: status === 413 ? 'payload_too_large' : 'malformed_json' },
+    })
     ctx.status = status
     ctx.body = status === 413 ? { message: 'Payload too large' } : { code: 'FIELD_NOT_ALLOWED' }
 
@@ -111,7 +118,7 @@ const documents = async (ctx: Context) => {
   } catch (e) {
     /* Never let an unexpected throw escape unreported or leak details. */
     outcome = {
-      status: 500,
+      status: 502,
       body: { code: 'UPSTREAM_ERROR' },
       result: 'upstream_error',
       details: { step: 'unexpected', error: (e as Error)?.name },
