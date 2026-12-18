@@ -270,9 +270,17 @@ describe('createDocument', () => {
     expect(masterData.createDocument).not.toHaveBeenCalled()
   })
 
-  it('skips schema validation for very long strings', async () => {
-    const { deps, masterData } = setup()
-    const out = await send(deps, { ...valid, name: 'x'.repeat(5000) })
+  it('writes and flags the document when validation is interrupted', async () => {
+    const { deps, masterData } = setup({
+      getPublicSchema: jest.fn().mockResolvedValue({
+        status: 200,
+        data: {
+          type: 'object',
+          properties: { name: { type: 'string', pattern: '^(a+)+$' } },
+        },
+      }),
+    })
+    const out = await send(deps, { name: `${'a'.repeat(32)}!` })
 
     expect(out).toMatchObject({ status: 201, validatorUnavailable: true })
     expect(masterData.createDocument).toHaveBeenCalledTimes(1)

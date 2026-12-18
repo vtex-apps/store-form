@@ -20,8 +20,6 @@ export const SCHEMA_COMPILE_MAX_WEIGHT = 200_000
 /* Above this a schema is used but never cached. */
 export const SCHEMA_CACHE_MAX_ENTRY_WEIGHT = SCHEMA_CACHE_MAX_WEIGHT / 4
 export const REFUSED_CACHE_MAX_ENTRIES = 200
-/* Strings longer than this skip schema validation, so a hostile `pattern` never runs on huge input. */
-export const VALIDATED_STRING_MAX_LENGTH = 1000
 export const ACCOUNT_LIMIT_PER_MINUTE = 60
 
 /* Entity and schema names are used in URL paths; dots-only names (`.`, `..`) are refused. */

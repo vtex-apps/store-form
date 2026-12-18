@@ -1,37 +1,43 @@
 import { SchemaCache } from '../../logic/schemaCache'
-import { compileValidator, retainedSchemaCount } from '../../logic/validator'
+import { compileValidator, validateDocument } from '../../logic/validator'
 
 describe('compileValidator', () => {
-  it('does not let Ajv retain compiled schemas', () => {
-    const before = retainedSchemaCount()
+  /* Needs `--expose-gc` (see the test script); skipped when gc is unavailable. */
+  const itWithGc = global.gc ? it : it.skip
 
-    for (let i = 0; i < 25; i++) {
-      const validator = compileValidator({
-        type: 'object',
-        properties: { name: { type: 'string' } },
-      })
-
-      expect(validator?.({ name: 'a' })).toBe(true)
+  itWithGc('does not retain compiled validators once they are dropped', () => {
+    const schema = {
+      type: 'object',
+      definitions: { a: { $id: 'nested', type: 'string' } },
+      properties: Object.fromEntries(
+        Array.from({ length: 200 }, (_, i) => [`f${i}`, { type: 'string', maxLength: 50 }])
+      ),
     }
 
-    expect(retainedSchemaCount()).toBe(before)
+    global.gc?.()
+    const before = process.memoryUsage().heapUsed
+
+    for (let i = 0; i < 100; i++) {
+      expect(compileValidator(schema)?.({ f1: 'a' })).toBe(true)
+    }
+
+    global.gc?.()
+    /* A shared Ajv instance retained ~0.2 MB per compile here (~20 MB total). */
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(8 * 1024 * 1024)
   })
 
-  it('does not retain nested $id registrations', () => {
-    const before = retainedSchemaCount()
+  it('stops a catastrophic pattern instead of hanging the worker', () => {
+    const validator = compileValidator({
+      type: 'object',
+      properties: { x: { type: 'string', pattern: '^(a+)+$' } },
+    })
+    const started = Date.now()
 
-    for (let i = 0; i < 10; i++) {
-      const validator = compileValidator({
-        type: 'object',
-        definitions: { a: { $id: `nested${i}`, type: 'string' } },
-        properties: { name: { $ref: `nested${i}` } },
-      })
-
-      expect(validator?.({ name: 'a' })).toBe(true)
-      expect(validator?.({ name: 1 })).toBe(false)
-    }
-
-    expect(retainedSchemaCount()).toBe(before)
+    expect(() =>
+      validateDocument(validator!, { x: `${'a'.repeat(32)}!` })
+    ).toThrow()
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(validateDocument(validator!, { x: 'aaa' })).toEqual([])
   })
 
   it('returns null for a schema that does not compile', () => {

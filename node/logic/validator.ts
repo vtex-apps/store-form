@@ -1,3 +1,5 @@
+import vm from 'vm'
+
 import Ajv, { ErrorObject, ValidateFunction } from 'ajv'
 import addFormats from 'ajv-formats'
 
@@ -33,16 +35,20 @@ const SUPPORTED: ErrorType[] = [
 ]
 
 /* Not strict so `v-*` keywords are ignored; no remote $ref is ever fetched. */
-const ajv = new Ajv({
-  allErrors: true,
-  strict: false,
-  logger: false,
-  unicodeRegExp: false,
-  validateFormats: true,
-  loadSchema: undefined,
-})
+const createAjv = () => {
+  const ajv = new Ajv({
+    allErrors: true,
+    strict: false,
+    logger: false,
+    unicodeRegExp: false,
+    validateFormats: true,
+    loadSchema: undefined,
+  })
 
-addFormats(ajv)
+  addFormats(ajv)
+
+  return ajv
+}
 
 /* `$schema` and `$id` are dropped so draft-04 schemas still compile as draft-07. */
 const normalize = (schema: Record<string, any>) => {
@@ -52,37 +58,19 @@ const normalize = (schema: Record<string, any>) => {
 }
 
 /*
- * Ajv keeps every compiled schema (by object) and every nested `$id` (in
- * `refs`) on the shared instance and never evicts them. Both are released right
- * after compiling; the validator keeps working because it closes over its own
- * state.
+ * One Ajv per schema: a shared instance keeps every compiled schema and
+ * validator in its scope forever (measured ~0.5 MB per compile of a 500-prop
+ * schema), while a private one is collected together with its validator.
  */
 export const compileValidator = (
   schema: Record<string, any>
 ): ValidateFunction | null => {
-  const normalized = normalize(schema)
-  const knownRefs = new Set(Object.keys((ajv as any).refs))
-
   try {
-    return ajv.compile(normalized)
+    return createAjv().compile(normalize(schema))
   } catch (e) {
     return null
-  } finally {
-    ajv.removeSchema(normalized)
-
-    Object.keys((ajv as any).refs).forEach(ref => {
-      if (!knownRefs.has(ref)) {
-        delete (ajv as any).refs[ref]
-      }
-    })
   }
 }
-
-/* Test hook: number of entries Ajv still retains. */
-export const retainedSchemaCount = (): number =>
-  (ajv as any)._cache.size +
-  Object.keys((ajv as any).refs).length +
-  Object.keys((ajv as any).schemas).length
 
 const parent = (schemaPath: string) =>
   schemaPath.substring(0, schemaPath.lastIndexOf('/'))
@@ -138,12 +126,30 @@ export const toMasterDataErrors = (
   return [...requiredErrors, ...others]
 }
 
+/*
+ * Patterns come from merchant schemas and run on anonymous input on a single
+ * worker. Running the validator under a vm timeout interrupts a catastrophic
+ * regex; the resulting throw is handled by the caller as "validator unavailable".
+ */
+const VALIDATION_TIMEOUT_MS = 100
+const sandbox = vm.createContext({ validator: null, document: null })
+const script = new vm.Script('validator(document)')
+
 export const validateDocument = (
   validator: ValidateFunction,
   document: Record<string, unknown>
 ): MasterDataValidationError[] => {
-  /* No `coerceTypes`/`useDefaults`/`removeAdditional`, so Ajv does not mutate the input. */
-  const valid = validator(document)
+  sandbox.validator = validator
+  sandbox.document = document
 
-  return valid ? [] : toMasterDataErrors(validator.errors ?? [])
+  try {
+    const valid = script.runInContext(sandbox, {
+      timeout: VALIDATION_TIMEOUT_MS,
+    })
+
+    return valid ? [] : toMasterDataErrors(validator.errors ?? [])
+  } finally {
+    sandbox.validator = null
+    sandbox.document = null
+  }
 }
