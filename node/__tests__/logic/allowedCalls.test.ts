@@ -34,6 +34,13 @@ describe('MasterDataClient', () => {
     expect(own.sort()).toEqual(['createDocument', 'getPublicSchema'])
   })
 
+  it('sends the same Accept variant as store-graphql on both calls', async () => {
+    const client = new MasterDataClient({ account: 'acc', authToken: 't' } as any)
+
+    expect((client as any).http.defaultHeaders?.Accept ?? (client as any).options?.headers?.Accept)
+      .toBe('application/vnd.vtex.ds.v10+json')
+  })
+
   it('refuses to send a creation with a path-traversal entity', async () => {
     const client = new MasterDataClient({ account: 'acc', authToken: 't' } as any)
     const postRaw = jest.fn()

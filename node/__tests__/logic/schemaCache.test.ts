@@ -17,6 +17,23 @@ describe('compileValidator', () => {
     expect(retainedSchemaCount()).toBe(before)
   })
 
+  it('does not retain nested $id registrations', () => {
+    const before = retainedSchemaCount()
+
+    for (let i = 0; i < 10; i++) {
+      const validator = compileValidator({
+        type: 'object',
+        definitions: { a: { $id: `nested${i}`, type: 'string' } },
+        properties: { name: { $ref: `nested${i}` } },
+      })
+
+      expect(validator?.({ name: 'a' })).toBe(true)
+      expect(validator?.({ name: 1 })).toBe(false)
+    }
+
+    expect(retainedSchemaCount()).toBe(before)
+  })
+
   it('returns null for a schema that does not compile', () => {
     expect(
       compileValidator({ properties: { a: { type: 'string', pattern: '(' } } })

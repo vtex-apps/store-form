@@ -241,6 +241,35 @@ describe('createDocument', () => {
     })
   })
 
+  it('refuses hostile nesting instead of overflowing the stack', async () => {
+    const withArray = {
+      type: 'object',
+      properties: { tags: { type: 'array' } },
+    }
+    const { deps, masterData } = setup({
+      getPublicSchema: jest.fn().mockResolvedValue({ status: 200, data: withArray }),
+    })
+    const nested = JSON.parse(`${'['.repeat(50000)}${']'.repeat(50000)}`)
+
+    expect(await send(deps, { tags: nested })).toMatchObject({
+      status: 400,
+      body: { code: 'FIELD_NOT_ALLOWED' },
+    })
+    expect(masterData.createDocument).not.toHaveBeenCalled()
+  })
+
+  it('refuses an id key whatever its case, even when the schema declares it', async () => {
+    const { deps, masterData } = setup({
+      getPublicSchema: jest.fn().mockResolvedValue({
+        status: 200,
+        data: { type: 'object', properties: { Id: { type: 'string' } } },
+      }),
+    })
+
+    expect(await send(deps, { Id: 'x' })).toMatchObject({ status: 400 })
+    expect(masterData.createDocument).not.toHaveBeenCalled()
+  })
+
   it('shares one schema load between concurrent misses', async () => {
     const { deps, masterData } = setup()
 

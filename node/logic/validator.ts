@@ -52,13 +52,16 @@ const normalize = (schema: Record<string, any>) => {
 }
 
 /*
- * Ajv caches every compiled schema by object identity and never evicts it, so
- * the schema is removed right after compiling; the validator keeps working.
+ * Ajv keeps every compiled schema (by object) and every nested `$id` (in
+ * `refs`) on the shared instance and never evicts them. Both are released right
+ * after compiling; the validator keeps working because it closes over its own
+ * state.
  */
 export const compileValidator = (
   schema: Record<string, any>
 ): ValidateFunction | null => {
   const normalized = normalize(schema)
+  const knownRefs = new Set(Object.keys((ajv as any).refs))
 
   try {
     return ajv.compile(normalized)
@@ -66,11 +69,20 @@ export const compileValidator = (
     return null
   } finally {
     ajv.removeSchema(normalized)
+
+    Object.keys((ajv as any).refs).forEach(ref => {
+      if (!knownRefs.has(ref)) {
+        delete (ajv as any).refs[ref]
+      }
+    })
   }
 }
 
-/* Test hook: number of schemas Ajv still retains. */
-export const retainedSchemaCount = (): number => (ajv as any)._cache.size
+/* Test hook: number of entries Ajv still retains. */
+export const retainedSchemaCount = (): number =>
+  (ajv as any)._cache.size +
+  Object.keys((ajv as any).refs).length +
+  Object.keys((ajv as any).schemas).length
 
 const parent = (schemaPath: string) =>
   schemaPath.substring(0, schemaPath.lastIndexOf('/'))

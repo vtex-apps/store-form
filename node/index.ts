@@ -97,14 +97,26 @@ const documents = async (ctx: Context) => {
     return
   }
 
-  const outcome = await createDocument(
-    {
-      account: ctx.vtex.account,
-      masterData: ctx.clients.masterData,
-      cache: schemaCache,
-    },
-    body
-  )
+  let outcome: Outcome
+
+  try {
+    outcome = await createDocument(
+      {
+        account: ctx.vtex.account,
+        masterData: ctx.clients.masterData,
+        cache: schemaCache,
+      },
+      body
+    )
+  } catch (e) {
+    /* Never let an unexpected throw escape unreported or leak details. */
+    outcome = {
+      status: 500,
+      body: { code: 'UPSTREAM_ERROR' },
+      result: 'upstream_error',
+      details: { step: 'unexpected', error: (e as Error)?.name },
+    }
+  }
 
   report(ctx, outcome)
 

@@ -9,6 +9,9 @@ export interface CreateDocumentRequest {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/* Deeper than any real form; stops stack overflows from hostile nesting. */
+const MAX_DEPTH = 32
+
 export const parseRequest = (body: unknown): CreateDocumentRequest | null => {
   if (!isPlainObject(body)) {
     return null
@@ -46,14 +49,23 @@ export const findDisallowedKeys = (
   const walkValue = (
     value: unknown,
     node: Record<string, any> | undefined,
-    pointer: string
+    pointer: string,
+    depth: number
   ) => {
+    if (depth > MAX_DEPTH) {
+      disallowed.push(pointer)
+
+      return
+    }
+
     if (isPlainObject(value)) {
-      walk(value, node, pointer, false)
+      walk(value, node, pointer, false, depth)
     } else if (Array.isArray(value)) {
       const items = isPlainObject(node?.items) ? node?.items : undefined
 
-      value.forEach((item, index) => walkValue(item, items, `${pointer}/${index}`))
+      value.forEach((item, index) =>
+        walkValue(item, items, `${pointer}/${index}`, depth + 1)
+      )
     }
   }
 
@@ -61,7 +73,8 @@ export const findDisallowedKeys = (
     data: Record<string, unknown>,
     node: Record<string, any> | undefined,
     path: string,
-    isRoot: boolean
+    isRoot: boolean,
+    depth: number
   ) => {
     const properties: Record<string, any> | undefined = isPlainObject(
       node?.properties
@@ -73,7 +86,7 @@ export const findDisallowedKeys = (
       const pointer = `${path}/${key}`
 
       if (
-        (isRoot && key === 'id') ||
+        (isRoot && key.toLowerCase() === 'id') ||
         !properties ||
         !Object.prototype.hasOwnProperty.call(properties, key)
       ) {
@@ -81,11 +94,11 @@ export const findDisallowedKeys = (
         continue
       }
 
-      walkValue(data[key], properties[key], pointer)
+      walkValue(data[key], properties[key], pointer, depth + 1)
     }
   }
 
-  walk(document, schema, '#', true)
+  walk(document, schema, '#', true, 0)
 
   return disallowed
 }

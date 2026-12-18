@@ -14,6 +14,11 @@ export class MasterDataClient extends ExternalClient {
       ...options,
       retries: 0,
       timeout: MASTER_DATA_TIMEOUT_MS,
+      headers: {
+        ...options?.headers,
+        /* Same variant store-graphql used, so error bodies keep the shape the front parses. */
+        Accept: 'application/vnd.vtex.ds.v10+json',
+      },
     })
   }
 
