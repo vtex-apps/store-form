@@ -284,6 +284,13 @@ describe('createDocument', () => {
 
     expect(out).toMatchObject({ status: 201, validatorUnavailable: true })
     expect(masterData.createDocument).toHaveBeenCalledTimes(1)
+
+    /* The hostile validator is switched off, so the next request does not stall again. */
+    const started = Date.now()
+    const again = await send(deps, { name: `${'a'.repeat(32)}!` })
+
+    expect(again).toMatchObject({ status: 201, validatorUnavailable: true })
+    expect(Date.now() - started).toBeLessThan(50)
   })
 
   it('shares one schema load between concurrent misses', async () => {

@@ -80,6 +80,15 @@ export class SchemaCache {
     return entry
   }
 
+  /* After a validation timeout: stop running a hostile schema for the rest of its TTL. */
+  public disableValidator(key: string) {
+    const stored = this.store.get(key)
+
+    if (stored && stored.entry.allowed) {
+      stored.entry = { ...stored.entry, validator: null }
+    }
+  }
+
   public setRefused(key: string) {
     this.refused.delete(key)
 

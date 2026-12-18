@@ -232,6 +232,9 @@ export const createDocument = async (
       divergences = validateDocument(loaded.validator, request.document)
     } catch (e) {
       validatorUnavailable = true
+      deps.cache.disableValidator(
+        `${deps.account}:${request.entity}:${request.schema}`
+      )
     }
   }
 

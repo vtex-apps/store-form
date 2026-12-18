@@ -15,7 +15,7 @@ export const SCHEMA_CACHE_MAX_ENTRIES = 1000
  * 500 props: 3M chars -> ~60 MB), so 2M chars stays near 40 MB on a 256 MB replica.
  */
 export const SCHEMA_CACHE_MAX_WEIGHT = 2_000_000
-/* Above this a schema is not compiled (a compile blocks the single worker: ~25 ms at 500 props, ~0.5 s at 6000). */
+/* Above this a schema is not compiled (a compile blocks the single worker: measured ~35-90 ms at 500 props, 200-300 ms at 170-280k chars). */
 export const SCHEMA_COMPILE_MAX_WEIGHT = 200_000
 /* Above this a schema is used but never cached. */
 export const SCHEMA_CACHE_MAX_ENTRY_WEIGHT = SCHEMA_CACHE_MAX_WEIGHT / 4

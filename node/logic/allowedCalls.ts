@@ -1,4 +1,4 @@
-const CREATE_PATH = /^\/dataentities\/(?!\.+\/)[A-Za-z0-9_.%-]{1,300}\/documents$/
+const CREATE_PATH = /^\/dataentities\/(?!\.+\/)[A-Za-z0-9_.-]{1,300}\/documents$/
 
 /*
  * The app token carries full Master Data access (no write-only policy exists),
