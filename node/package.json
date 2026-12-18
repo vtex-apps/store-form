@@ -3,7 +3,7 @@
   "description": "Server-side document creation for vtex.store-form.",
   "version": "0.10.2",
   "dependencies": {
-    "@vtex/api": "6.52.1",
+    "@vtex/api": "^7.5.0",
     "ajv": "^8.12.0",
     "ajv-formats": "^2.1.1",
     "co-body": "^6.0.0"
@@ -26,8 +26,5 @@
     "testPathIgnorePatterns": [
       "/node_modules/"
     ]
-  },
-  "resolutions": {
-    "node-releases": "2.0.19"
   }
 }
