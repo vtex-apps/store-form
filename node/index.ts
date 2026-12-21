@@ -9,6 +9,7 @@ import {
 } from '@vtex/api'
 
 import { Clients } from './clients'
+import { AllowedFormsCache, parseAllowedForms } from './logic/allowedForms'
 import { BODY_LIMIT } from './logic/constants'
 import {
   accountLimiter,
@@ -74,6 +75,33 @@ const report = (ctx: Context, outcome: Outcome) => {
   }
 }
 
+const allowedFormsCache = new AllowedFormsCache()
+
+const loadAllowedForms = (ctx: Context) =>
+  allowedFormsCache.get(`${ctx.vtex.account}:${ctx.vtex.workspace}`, async () => {
+    let settings: unknown
+
+    try {
+      settings = await ctx.clients.apps.getAppSettings(process.env.VTEX_APP_ID as string)
+    } catch (e) {
+      /* No settings saved yet: an empty list, which refuses everything. */
+      if ((e as { response?: { status?: number } })?.response?.status !== 404) {
+        throw e
+      }
+    }
+
+    const allowed = parseAllowedForms(settings)
+
+    if (allowed.malformed > 0) {
+      ctx.vtex.logger.warn({
+        message: 'store-form allowedForms has malformed entries',
+        malformed: allowed.malformed,
+      })
+    }
+
+    return allowed
+  })
+
 const documents = async (ctx: Context) => {
   let body: unknown
 
@@ -111,6 +139,7 @@ const documents = async (ctx: Context) => {
     outcome = await createDocument(
       {
         account: ctx.vtex.account,
+        getAllowedForms: () => loadAllowedForms(ctx),
         masterData: ctx.clients.masterData,
         cache: schemaCache,
       },

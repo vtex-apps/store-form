@@ -21,6 +21,8 @@ export const SCHEMA_COMPILE_MAX_WEIGHT = 200_000
 export const SCHEMA_CACHE_MAX_ENTRY_WEIGHT = SCHEMA_CACHE_MAX_WEIGHT / 4
 export const REFUSED_CACHE_MAX_ENTRIES = 200
 export const ACCOUNT_LIMIT_PER_MINUTE = 60
+export const SETTINGS_CACHE_TTL_MS = 30 * 1000
+export const SETTINGS_CACHE_MAX_ENTRIES = 1000
 
 /* Entity and schema names are used in URL paths; dots-only names (`.`, `..`) are refused. */
 export const NAME_PATTERN = /^(?!\.+$)[A-Za-z0-9_.-]{1,100}$/

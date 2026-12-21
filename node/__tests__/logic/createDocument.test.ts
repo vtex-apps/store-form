@@ -5,6 +5,7 @@ import {
   Deps,
   MasterDataLike,
 } from '../../logic/createDocument'
+import { parseAllowedForms } from '../../logic/allowedForms'
 import { SchemaCache } from '../../logic/schemaCache'
 
 const schema = {
@@ -27,7 +28,17 @@ const schema = {
 
 const valid = { name: 'Ana', email: 'ana@vtex.com' }
 
-const setup = (overrides: Partial<MasterDataLike> = {}, mode?: 'block') => {
+const allowed = (...pairs: Array<[string, string]>) =>
+  parseAllowedForms({
+    allowedForms: pairs.map(([entity, schema]) => ({ entity, schema })),
+  })
+
+const setup = (
+  overrides: Partial<MasterDataLike> = {},
+  mode?: 'block',
+  getAllowedForms: Deps['getAllowedForms'] = () =>
+    Promise.resolve(allowed(['FC', 'contact']))
+) => {
   const masterData = {
     getPublicSchema: jest.fn().mockResolvedValue({ status: 200, data: schema }),
     createDocument: jest
@@ -38,6 +49,7 @@ const setup = (overrides: Partial<MasterDataLike> = {}, mode?: 'block') => {
 
   const deps: Deps = {
     account: 'acc',
+    getAllowedForms,
     masterData,
     cache: new SchemaCache(),
     mode,
@@ -64,6 +76,64 @@ describe('createDocument', () => {
 
     expect(out).toMatchObject({ status: 403, body: { code: 'ENTITY_NOT_ALLOWED' } })
     expect(masterData.getPublicSchema).not.toHaveBeenCalled()
+  })
+
+  describe('allowlist', () => {
+    it.each([
+      ['another entity', 'AS', 'contact'],
+      ['another schema of a listed entity', 'FC', 'other'],
+      ['different case', 'fc', 'contact'],
+    ])('refuses %s without calling Master Data', async (_label, entity, formSchema) => {
+      const { deps, masterData } = setup()
+      const out = await createDocument(deps, { entity, schema: formSchema, document: valid })
+
+      expect(out).toMatchObject({
+        status: 403,
+        body: { code: 'FORM_NOT_ALLOWED' },
+        result: 'form_not_allowed',
+        details: { entity, schema: formSchema, reason: 'not_in_allowlist' },
+      })
+      expect(masterData.getPublicSchema).not.toHaveBeenCalled()
+      expect(masterData.createDocument).not.toHaveBeenCalled()
+    })
+
+    it('refuses everything when the list is empty or absent', async () => {
+      for (const settings of [undefined, {}, { allowedForms: [] }]) {
+        const { deps, masterData } = setup({}, undefined, () =>
+          Promise.resolve(parseAllowedForms(settings))
+        )
+
+        expect(await send(deps, valid)).toMatchObject({ status: 403, body: { code: 'FORM_NOT_ALLOWED' } })
+        expect(masterData.createDocument).not.toHaveBeenCalled()
+      }
+    })
+
+    it('still refuses a blocked entity that is listed', async () => {
+      const { deps, masterData } = setup({}, undefined, () =>
+        Promise.resolve(allowed(['CL', 'contact']))
+      )
+
+      expect(await send(deps, valid, 'CL')).toMatchObject({ status: 403, body: { code: 'ENTITY_NOT_ALLOWED' } })
+      expect(masterData.getPublicSchema).not.toHaveBeenCalled()
+    })
+
+    it('fails closed with 502 when the settings cannot be read', async () => {
+      const { deps, masterData } = setup({}, undefined, () => Promise.reject(new Error('down')))
+
+      expect(await send(deps, valid)).toMatchObject({
+        status: 502,
+        body: { code: 'UPSTREAM_ERROR' },
+        details: { step: 'settings' },
+      })
+      expect(masterData.createDocument).not.toHaveBeenCalled()
+    })
+
+    it('keeps the schema checks for a listed form', async () => {
+      const { deps, masterData } = setup()
+
+      expect(await send(deps, { ...valid, extra: 1 })).toMatchObject({ status: 400, body: { code: 'FIELD_NOT_ALLOWED' } })
+      expect(masterData.createDocument).not.toHaveBeenCalled()
+    })
   })
 
   it.each([403, 404])('refuses a schema when /public returns %s and caches it', async status => {

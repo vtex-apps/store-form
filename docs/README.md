@@ -216,8 +216,9 @@ If any unexpected answer is detected, and the form blocks does not match the Sch
 
 ### Submission and requirements
 
-Forms are submitted through a service of the Store Form app, which creates the document in Master Data on behalf of the shopper. No configuration is needed in the theme or the admin. The service only **creates** documents, and only when:
+Forms are submitted through a service of the Store Form app, which creates the document in Master Data on behalf of the shopper. No configuration is needed in the theme. The service only **creates** documents, and only when:
 
+- the form is listed in the app settings. In the admin, go to **Apps > My Apps > Store Form > Settings** and add one item to **Allowed forms** for each form, with the data entity acronym (for example `FC`) and the schema name (for example `contact-v1`), exactly as they appear in the form block's `entity` and `schema` props. Forms that are not listed are not saved, and changes can take up to 30 seconds to apply;
 - the JSON schema has `"v-security": { "publicJsonSchema": true }`;
 - every submitted field is declared in the schema's `properties`;
 - the entity is not `CL` (clients) or `AD` (addresses), which are never accepted. Forms that write to these entities must use a custom entity instead.

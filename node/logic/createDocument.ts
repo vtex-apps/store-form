@@ -4,6 +4,7 @@ import {
   ValidationMode,
 } from './constants'
 import { AccountLimiter } from './accountLimiter'
+import { AllowedForms } from './allowedForms'
 import { SchemaCache, SchemaEntry } from './schemaCache'
 import {
   CreateDocumentRequest,
@@ -59,6 +60,8 @@ export interface MasterDataLike {
 
 export interface Deps {
   account: string
+  /* Forms the merchant listed in the app settings; anything else is refused. */
+  getAllowedForms: () => Promise<AllowedForms>
   masterData: MasterDataLike
   cache: SchemaCache
   mode?: ValidationMode
@@ -203,6 +206,25 @@ export const createDocument = async (
 
   if (isBlockedEntity(request.entity)) {
     return refuse(403, 'ENTITY_NOT_ALLOWED', 'entity_not_allowed', identity)
+  }
+
+  let allowedForms: AllowedForms
+
+  try {
+    allowedForms = await deps.getAllowedForms()
+  } catch (e) {
+    /* Fail closed: without the list, nothing is written. */
+    return refuse(502, 'UPSTREAM_ERROR', 'upstream_error', {
+      ...identity,
+      step: 'settings',
+    })
+  }
+
+  if (!allowedForms.has(request.entity, request.schema)) {
+    return refuse(403, 'FORM_NOT_ALLOWED', 'form_not_allowed', {
+      ...identity,
+      reason: 'not_in_allowlist',
+    })
   }
 
   const loaded = await loadSchema(deps, request)
