@@ -13,6 +13,8 @@
   "store/form.submit.buttonLabel": "Submit",
   "store/form.submit.error.userInputError": "There are some errors in the information provided. Please check the highlighted fields and try again.",
   "store/form.submit.error.serverError": "Internal server error. Please try again later.",
+  "store/form.submit.error.rateLimited": "Too many submissions right now. Please wait a moment and try again.",
+  "store/form.submit.error.unavailable": "We couldn't send the form right now. Please try again later.",
   "store/form.schema.loading": "Loading form...",
   "store/form.schema.error": "Error loading form. Please try again later.",
   "store/form.operating.agreement": "Operating agreement",

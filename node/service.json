@@ -1,0 +1,19 @@
+{
+  "stack": "nodejs",
+  "memory": 256,
+  "ttl": 60,
+  "timeout": 10,
+  "minReplicas": 2,
+  "maxReplicas": 10,
+  "workers": 1,
+  "rateLimitPerReplica": {
+    "perMinute": 18000,
+    "concurrent": 100
+  },
+  "routes": {
+    "documents": {
+      "path": "/_v/store-form/v1/documents",
+      "public": true
+    }
+  }
+}

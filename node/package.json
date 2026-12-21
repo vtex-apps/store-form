@@ -1,0 +1,30 @@
+{
+  "name": "vtex.store-form-node",
+  "description": "Server-side document creation for vtex.store-form.",
+  "version": "0.10.2",
+  "dependencies": {
+    "@vtex/api": "^7.5.0",
+    "ajv": "^8.12.0",
+    "ajv-formats": "^2.1.1",
+    "co-body": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/co-body": "^0.0.3",
+    "@types/jest": "^29.5.0",
+    "@types/node": "^20.0.0",
+    "jest": "^29.0.0",
+    "ts-jest": "^29.0.0",
+    "typescript": "5.5.3"
+  },
+  "scripts": {
+    "lint": "tsc --noEmit",
+    "test": "node --expose-gc node_modules/jest/bin/jest.js"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "testPathIgnorePatterns": [
+      "/node_modules/"
+    ]
+  }
+}
